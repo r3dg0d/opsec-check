@@ -17,6 +17,19 @@ pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::Relaxed)
 }
 
+static DEADLINE_PASSED: AtomicBool = AtomicBool::new(false);
+
+/// Signal that the audit's global deadline has passed: commands still
+/// running are stopped and new ones refuse to start. Unlike an interrupt,
+/// this does not change the process exit code.
+pub fn expire_deadline() {
+    DEADLINE_PASSED.store(true, Ordering::Relaxed);
+}
+
+pub fn deadline_passed() -> bool {
+    DEADLINE_PASSED.load(Ordering::Relaxed)
+}
+
 pub(crate) fn output(bin: impl AsRef<OsStr>, args: &[&str]) -> Result<Output, String> {
     run(Command::new(bin).args(args), TIMEOUT, OUTPUT_LIMIT)
 }
@@ -89,6 +102,9 @@ fn run(command: &mut Command, timeout: Duration, limit: usize) -> Result<Output,
     if interrupted() {
         return Err("audit interrupted".into());
     }
+    if deadline_passed() {
+        return Err("audit deadline reached".into());
+    }
     let started = Instant::now();
     let mut child = Guard(
         command
@@ -109,6 +125,9 @@ fn run(command: &mut Command, timeout: Duration, limit: usize) -> Result<Output,
     loop {
         if interrupted() {
             return Err("audit interrupted".into());
+        }
+        if deadline_passed() {
+            return Err("audit deadline reached".into());
         }
         if started.elapsed() >= timeout {
             return Err(format!("command timed out after {timeout:?}"));

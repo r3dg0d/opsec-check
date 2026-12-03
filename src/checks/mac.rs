@@ -1,25 +1,14 @@
 use crate::checks::CheckCtx;
-use crate::finding::{Finding, Severity};
+use crate::finding::{Confidence, Finding, FindingStatus, Severity};
 use crate::tools;
 
-pub fn check(ctx: &CheckCtx<'_>) -> Vec<Finding> {
+pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     if tools::command_exists("macrandom") {
-        let detail = tools::run_sibling("macrandom", &["status"], ctx.dry_run)
-            .unwrap_or_else(|| "macrandom present".into());
-        findings.push(
-            Finding::new(
-                "mac.sibling",
-                "mac",
-                Severity::Informational,
-                "macrandom available for MAC hygiene",
-                "Stable MACs link visits across Wi-Fi networks. Randomization is L2 hygiene, \
-not anonymity — it does not hide your IP or accounts.",
-                detail.chars().take(800).collect::<String>(),
-            )
-            .with_tool("macrandom"),
-        );
+        findings.push(macrandom_finding(ctx.dry_run, || {
+            tools::run_sibling_json("macrandom", &["--json", "status"])
+        }));
     }
 
     let mut rows = Vec::new();
@@ -94,5 +83,98 @@ mod tests {
     fn laa_bit_detection() {
         assert!(is_locally_administered("02:11:22:33:44:55"));
         assert!(!is_locally_administered("00:11:22:33:44:55"));
+    }
+}
+
+/// Import `macrandom --json status`: backend and whether originals are saved.
+/// MAC addresses themselves are not copied into the report.
+fn macrandom_finding(
+    dry_run: bool,
+    query: impl FnOnce() -> Result<serde_json::Value, String>,
+) -> Finding {
+    if dry_run {
+        return Finding::new(
+            "mac.sibling",
+            "mac",
+            Severity::Informational,
+            "macrandom not invoked",
+            "Dry-run or sibling-tool configuration prevents invoking macrandom.",
+            "Would invoke: macrandom --json status",
+        )
+        .with_status(FindingStatus::Unavailable)
+        .with_tool("macrandom");
+    }
+    let v = match query() {
+        Ok(v) => v,
+        Err(e) => {
+            return Finding::unavailable(
+                "mac.sibling_failed",
+                "mac",
+                "macrandom status unavailable",
+                e,
+            )
+            .with_tool("macrandom")
+        }
+    };
+    let backend = v.get("backend").and_then(|b| {
+        b.as_str()
+            .map(str::to_string)
+            .or_else(|| b.as_object().map(|_| b.to_string()))
+    });
+    let saved = v
+        .get("saved_originals")
+        .and_then(|x| x.as_array())
+        .map(|a| a.len());
+    let (Some(backend), Some(saved)) = (backend, saved) else {
+        return Finding::unavailable(
+            "mac.sibling_failed",
+            "mac",
+            "macrandom status had an unexpected structure",
+            "Expected `backend` and `saved_originals`; this macrandom version's format is not understood.",
+        )
+        .with_status(FindingStatus::Unverified)
+        .with_tool("macrandom");
+    };
+    let obs = format!("network backend: {backend}; interfaces with a saved original MAC: {saved}");
+    Finding::new(
+        "mac.sibling",
+        "mac",
+        Severity::Informational,
+        "macrandom status",
+        "Stable MACs link visits across Wi-Fi networks. Randomization is L2 hygiene, not anonymity.",
+        obs.clone(),
+    )
+    .with_confidence(Confidence::High)
+    .with_evidence("macrandom --json status", obs)
+    .with_tool("macrandom")
+}
+
+#[cfg(test)]
+mod sibling_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn imports_status_without_addresses() {
+        let f = macrandom_finding(false, || {
+            Ok(
+                json!({"backend":"network_manager","saved_originals":[{"interface":"wlan0","original_mac":"02:00:00:00:00:01"}]}),
+            )
+        });
+        assert_eq!(f.status, FindingStatus::Observed);
+        assert!(f.detail.contains("saved original MAC: 1"));
+        assert!(!f.detail.contains("02:00"));
+    }
+
+    #[test]
+    fn bad_output_is_not_a_pass() {
+        assert_eq!(
+            macrandom_finding(false, || Ok(json!({}))).status,
+            FindingStatus::Unverified
+        );
+        assert_eq!(
+            macrandom_finding(false, || Err("x".into())).status,
+            FindingStatus::Unavailable
+        );
     }
 }

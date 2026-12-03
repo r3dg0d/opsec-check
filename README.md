@@ -62,7 +62,42 @@ Mullvad CLI hints require an explicit connected state on the first nonempty stat
 
 `dnscheck report --json` findings are imported with namespaced IDs, evidence, confidence, and limitations. Severity maps `info` to informational, `warning` to attention recommended, and `critical` to configuration issue, contributing to opsec-check exit codes. The current dnscheck report command returns exit 0 even when it reports warnings; nonzero exit statuses are command failures, not imported findings. Invalid, oversized (over 1 MiB), or unsupported reports produce an attention finding while local checks continue. No active probes are requested. Dry-run and `skip_sibling_tools` prevent this invocation.
 
-Other sibling tools still contribute sampled text. Audit commands on Unix run with closed stdin, a 10-second deadline per invocation, and a combined 1 MiB stdout/stderr capture limit. Timeout, overflow, read errors, and Ctrl+C terminate the command's dedicated process group and reap its direct child. DNS command failures become attention findings; other sampled command failures remain best-effort missing evidence. Commands retain their actual exit status. Ctrl+C returns exit 130 after probe cleanup. Non-Unix command probes are unavailable.
+Every sibling is read through structured JSON only — no text sampling:
+
+| Source | Command | Imported |
+|---|---|---|
+| Mullvad (official CLI) | `mullvad status --json` | tunnel state, relay name, the daemon's own Mullvad-exit verdict, whether traffic is currently blocked. Public IPs are not copied. |
+| dnscheck | `dnscheck report --json` | findings with severity, confidence and evidence (version-aware, see below) |
+| browserprivacy | `browserprivacy --json audit` | per-profile setting states and suggestions (`schema_version` 2 only; site names are never requested) |
+| netidentity | `netidentity --json --offline report` | counts of interfaces, listeners and VPN hints. **Always `--offline`**: the audit never makes netidentity contact public-IP services. |
+| macrandom | `macrandom --json status` | network backend and number of saved original MACs (no addresses) |
+
+A sibling whose output has an unknown schema version or an unexpected shape
+produces an `unverified` finding, and a sibling that fails produces an
+`unavailable` finding. Both are "attention recommended": unknown evidence is
+never treated as a pass. dnscheck reports are imported as `observed` for
+versions 0.1.x (or no version field) and as `unverified` for other versions
+whose shape still parses.
+
+### Audit reliability
+
+- Each check runs in its own thread under one **global deadline**
+  (`--deadline SECS`, default 60, range 5–600, or `audit_deadline_secs`).
+  At the deadline, commands still running are stopped, a 2-second grace
+  period collects what they return, and anything left is recorded as
+  `timed_out` with an "unavailable" finding.
+- A check that panics is recorded as `failed`; all other checks' findings
+  are kept (partial results).
+- The JSON report follows the shared `privsec.report/v1` envelope:
+  `schema`, `operation` (id, timestamps, duration, deadline), `state`
+  (`succeeded` / `partial` / `cancelled`), and `checks` (per-check
+  `completed` / `failed` / `timed_out` / `skipped` / `cancelled`, duration,
+  error). Each finding has `status` (`observed` / `unavailable` /
+  `unverified`), `confidence` (`high` / `medium` / `low`) and `evidence`.
+- Checks can be turned off with `disabled_checks` (names listed by
+  `opsec-check tools`).
+
+Audit commands on Unix run with closed stdin, a 10-second deadline per invocation, and a combined 1 MiB stdout/stderr capture limit. Timeout, overflow, read errors, and Ctrl+C terminate the command's dedicated process group and reap its direct child. Sibling command failures become `unavailable` attention findings. Commands retain their actual exit status. Ctrl+C returns exit 130 after probe cleanup. Non-Unix command probes are unavailable.
 
 These limits apply per command, not to the whole audit. Process-group cleanup cannot contain descendants that deliberately create another session or group, and does not undo external side effects. This is a read-only probe runner, not a process sandbox. See [Rust process groups](https://doc.rust-lang.org/std/os/unix/process/trait.CommandExt.html#tymethod.process_group).
 
@@ -74,7 +109,9 @@ These limits apply per command, not to the whole audit. Process-group cleanup ca
 {
   "metadata_sample_dirs": ["Desktop"],
   "metadata_max_files": 24,
-  "skip_sibling_tools": false
+  "skip_sibling_tools": false,
+  "disabled_checks": ["bluetooth"],
+  "audit_deadline_secs": 60
 }
 ```
 
