@@ -3,7 +3,7 @@ use crate::finding::{Finding, Severity};
 use crate::tools;
 use std::path::{Path, PathBuf};
 
-pub fn check(ctx: &CheckCtx<'_>) -> Vec<Finding> {
+pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     if tools::command_exists("metaclean") {

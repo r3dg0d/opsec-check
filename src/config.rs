@@ -19,6 +19,18 @@ pub struct Config {
     pub skip_sibling_tools: bool,
     #[serde(default)]
     pub notes: Option<String>,
+    /// Check names (see `opsec-check tools`) that should not run.
+    #[serde(default)]
+    pub disabled_checks: Vec<String>,
+    /// Global audit deadline in seconds (default 60, 5–600).
+    #[serde(default)]
+    pub audit_deadline_secs: Option<u64>,
+}
+
+impl Config {
+    pub fn deadline_secs(&self, cli: Option<u64>) -> u64 {
+        cli.or(self.audit_deadline_secs).unwrap_or(60).clamp(5, 600)
+    }
 }
 
 fn default_metadata_max() -> usize {
