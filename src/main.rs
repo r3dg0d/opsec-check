@@ -65,7 +65,12 @@ fn real_main() -> anyhow::Result<i32> {
 
     match cli.command.unwrap_or(Commands::Audit) {
         Commands::Audit => {
-            let report = audit::run(&cfg, cli.dry_run, cli.no_metadata_sample);
+            let report = audit::run(
+                &cfg,
+                cli.dry_run,
+                cli.no_metadata_sample,
+                cfg.deadline_secs(cli.deadline),
+            );
             if !cli.quiet || matches!(fmt, Format::Json | Format::Markdown | Format::Html) {
                 output::render(&report, fmt)?;
             }
@@ -89,28 +94,10 @@ fn real_main() -> anyhow::Result<i32> {
                     }
                 }
                 println!();
-                println!("Built-in check groups:");
-                for name in [
-                    "hostname",
-                    "network_identity",
-                    "vpn",
-                    "dns",
-                    "mac",
-                    "firewall",
-                    "listening",
-                    "ipv6",
-                    "mdns",
-                    "wifi",
-                    "bluetooth",
-                    "camera_mic",
-                    "disk_encryption",
-                    "swap_encryption",
-                    "removable_storage",
-                    "browser_privacy",
-                    "file_metadata",
-                    "nixos",
-                ] {
-                    println!("  - {name}");
+                println!("Built-in checks (names usable in `disabled_checks`):");
+                for (name, _) in opsec_check::checks::REGISTRY {
+                    let off = cfg.disabled_checks.iter().any(|d| d == name);
+                    println!("  - {name}{}", if off { " (disabled)" } else { "" });
                 }
             }
             Ok(exit_codes::SUCCESS)

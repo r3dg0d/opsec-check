@@ -1,8 +1,8 @@
 use crate::checks::CheckCtx;
-use crate::finding::{Finding, Severity};
+use crate::finding::{Confidence, Finding, FindingStatus, Severity};
 use crate::tools;
 
-pub fn check(ctx: &CheckCtx<'_>) -> Vec<Finding> {
+pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     if tools::command_exists("dnscheck") {
@@ -79,7 +79,20 @@ are common leak paths even when a VPN is 'connected'.",
 #[derive(serde::Deserialize)]
 struct DnsReport {
     tool: String,
+    /// Absent in the earliest releases; treated as 0.1.
+    #[serde(default)]
+    version: Option<String>,
     detection: DnsDetection,
+}
+
+/// dnscheck versions whose `report --json` shape this importer was written
+/// against. Other versions are imported only if the shape still parses, and
+/// are then marked unverified.
+fn known_version(v: Option<&str>) -> bool {
+    match v {
+        None => true,
+        Some(v) => v.starts_with("0.1.") || v == "0.1",
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -103,6 +116,11 @@ fn import_report(value: serde_json::Value) -> Result<Vec<Finding>, String> {
     if report.tool != "dnscheck" {
         return Err("report identifies a different tool".into());
     }
+    let status = if known_version(report.version.as_deref()) {
+        FindingStatus::Observed
+    } else {
+        FindingStatus::Unverified
+    };
     let limitation = format!(
         "Configuration heuristics do not prove actual DNS traffic egress. {}",
         report.detection.cannot_detect.join(" ")
@@ -117,11 +135,22 @@ fn import_report(value: serde_json::Value) -> Result<Vec<Finding>, String> {
         if f.id.trim().is_empty() || f.title.trim().is_empty() {
             return Err("dnscheck report has an empty finding ID or title".into());
         }
+        let confidence = match f.confidence.as_str() {
+            "high" => Confidence::High,
+            "medium" => Confidence::Medium,
+            "low" => Confidence::Low,
+            _ => return Err("dnscheck report has an unsupported confidence".into()),
+        };
         Ok(Finding::new(
             format!("dns.dnscheck.{}", f.id), "dns", severity, f.title,
             "DNS configuration determines who can observe query names; review the sibling's evidence and confidence.",
             format!("{}\nReported confidence: {}", f.detail, f.confidence),
-        ).with_tool("dnscheck").with_limitation(limitation.clone()))
+        )
+        .with_tool("dnscheck")
+        .with_limitation(limitation.clone())
+        .with_confidence(confidence)
+        .with_status(status)
+        .with_evidence("dnscheck report --json", f.detail))
     }).collect()
 }
 
@@ -166,6 +195,7 @@ fn sibling_findings(
             "Missing sibling evidence leaves the deeper DNS inspection incomplete.",
             error,
         )
+        .with_status(FindingStatus::Unavailable)
         .with_tool("dnscheck")
         .with_limitation("Local resolver checks still run; failure does not prove a DNS leak.")],
     }
@@ -235,6 +265,24 @@ mod tests {
         let findings = sibling_findings(false, || Ok(value));
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].id, "dns.sibling_failed");
+    }
+
+    #[test]
+    fn version_awareness() {
+        let mut v = report("info");
+        v["version"] = json!("0.1.3");
+        let f = &sibling_findings(false, || Ok(v.clone()))[0];
+        assert_eq!(f.status, FindingStatus::Observed);
+        assert_eq!(f.confidence, Confidence::Medium);
+        v["version"] = json!("0.9.0");
+        let f = &sibling_findings(false, || Ok(v.clone()))[0];
+        assert_eq!(f.status, FindingStatus::Unverified);
+        // An unknown confidence label rejects the report instead of guessing.
+        v["detection"]["findings"][0]["confidence"] = json!("certain");
+        assert_eq!(
+            sibling_findings(false, || Ok(v))[0].id,
+            "dns.sibling_failed"
+        );
     }
 
     #[test]

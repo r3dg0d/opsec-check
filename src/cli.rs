@@ -46,6 +46,9 @@ pub struct Cli {
     /// Skip home-directory metadata sampling
     #[arg(long, global = true)]
     pub no_metadata_sample: bool,
+    /// Global audit deadline in seconds (default 60, or `audit_deadline_secs` in config)
+    #[arg(long, global = true, value_name = "SECS", value_parser = clap::value_parser!(u64).range(5..=600))]
+    pub deadline: Option<u64>,
 
     #[command(subcommand)]
     pub command: Option<Commands>,

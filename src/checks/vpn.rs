@@ -1,46 +1,15 @@
 use crate::checks::CheckCtx;
-use crate::finding::{Finding, Severity};
+use crate::finding::{Confidence, Finding, FindingStatus, Severity};
 use crate::tools;
 
-pub fn check(ctx: &CheckCtx<'_>) -> Vec<Finding> {
+pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut active = Vec::new();
 
-    if tools::command_exists("mullvadctl") {
-        if let Some(out) = tools::run_sibling("mullvadctl", &["status"], ctx.dry_run) {
-            if mullvad_connected(&out) {
-                active.push("mullvadctl:connected".to_string());
-            }
-            findings.push(
-                Finding::new(
-                    "vpn.mullvadctl",
-                    "vpn",
-                    Severity::Informational,
-                    "mullvadctl status sampled",
-                    "VPN state changes your egress identity. Knowing whether a trusted tunnel \
-is up is basic OPSEC hygiene — it is not proof of anonymity.",
-                    out.chars().take(600).collect::<String>(),
-                )
-                .with_tool("mullvadctl"),
-            );
-        }
-    } else if tools::command_exists("mullvad") {
-        if let Some(out) = crate::checks::cmd_out("mullvad", &["status"]) {
-            if mullvad_connected(&out) {
-                active.push("mullvad:connected".into());
-            }
-            findings.push(
-                Finding::new(
-                    "vpn.mullvad",
-                    "vpn",
-                    Severity::Informational,
-                    "Official mullvad CLI present",
-                    "Vendor CLI reports tunnel state; still verify kill-switch / DNS separately.",
-                    out.chars().take(600).collect::<String>(),
-                )
-                .with_hints(["Consider mullvadctl for scripted status in this toolkit."]),
-            );
-        }
+    if tools::command_exists("mullvad") {
+        findings.push(mullvad_finding(ctx.dry_run, &mut active, || {
+            tools::run_sibling_json("mullvad", &["status", "--json"])
+        }));
     }
 
     // WireGuard interfaces
@@ -101,82 +70,164 @@ egress IP. That may be fine for your threat model — flagging absence is not a 
     findings
 }
 
-// Both supported CLIs put the current state on their first nonempty line.
-// Do not infer state from diagnostics, historical text, or substring matches.
-fn mullvad_connected(output: &str) -> bool {
-    let Some(line) = output.lines().map(str::trim).find(|line| !line.is_empty()) else {
-        return false;
-    };
-    let line = line.to_ascii_lowercase();
-    if let Some(state) = line.strip_prefix("state:") {
-        return state.trim() == "connected";
+/// Build the Mullvad finding from the official CLI's JSON status. Public IP
+/// addresses in the status are deliberately not copied into the report.
+fn mullvad_finding(
+    dry_run: bool,
+    active: &mut Vec<String>,
+    query: impl FnOnce() -> Result<serde_json::Value, String>,
+) -> Finding {
+    if dry_run {
+        return Finding::new(
+            "vpn.mullvad",
+            "vpn",
+            Severity::Informational,
+            "Mullvad status not queried",
+            "Dry-run or sibling-tool configuration prevents invoking the Mullvad CLI.",
+            "Would invoke: mullvad status --json",
+        )
+        .with_status(FindingStatus::Unavailable);
     }
-    line == "connected"
-        || line
-            .strip_prefix("connected to ")
-            .is_some_and(|relay| !relay.trim().is_empty())
+    let v = match query() {
+        Ok(v) => v,
+        Err(e) => {
+            return Finding::unavailable(
+                "vpn.mullvad_unavailable",
+                "vpn",
+                "Mullvad tunnel state could not be read",
+                format!("`mullvad status --json` failed: {e}. Older Mullvad versions lack --json."),
+            )
+        }
+    };
+    let Some(state) = v.get("state").and_then(|s| s.as_str()) else {
+        return Finding::unavailable(
+            "vpn.mullvad_unavailable",
+            "vpn",
+            "Mullvad status had an unexpected structure",
+            "The JSON had no \"state\" field; this Mullvad version's format is not understood.",
+        )
+        .with_status(FindingStatus::Unverified);
+    };
+    let loc = v.get("details").and_then(|d| d.get("location"));
+    let exit = loc
+        .and_then(|l| l.get("mullvad_exit_ip"))
+        .and_then(|x| x.as_bool());
+    let relay = loc.and_then(|l| l.get("hostname")).and_then(|x| x.as_str());
+    let lockdown = v
+        .get("details")
+        .and_then(|d| d.get("locked_down"))
+        .and_then(|x| x.as_bool());
+    let observation = format!(
+        "state={state}; relay={}; daemon reports Mullvad exit IP: {}; traffic blocked (lockdown/kill switch active now): {}",
+        relay.unwrap_or("none"),
+        exit.map_or("unknown".into(), |b| b.to_string()),
+        lockdown.map_or("unknown".into(), |b| b.to_string()),
+    );
+    let (severity, title) = match state {
+        "connected" => {
+            active.push("mullvad:connected".into());
+            match exit {
+                Some(false) => (
+                    Severity::ConfigurationIssue,
+                    "Mullvad reports connected but the visible IP is not a Mullvad exit",
+                ),
+                _ => (Severity::Informational, "Mullvad tunnel connected"),
+            }
+        }
+        "connecting" | "disconnecting" => (
+            Severity::AttentionRecommended,
+            "Mullvad tunnel is changing state",
+        ),
+        "error" => (
+            Severity::AttentionRecommended,
+            "Mullvad is in an error state",
+        ),
+        "disconnected" => (
+            Severity::Informational,
+            "Mullvad is installed but disconnected",
+        ),
+        _ => (
+            Severity::AttentionRecommended,
+            "Mullvad reported an unknown state",
+        ),
+    };
+    Finding::new(
+        "vpn.mullvad",
+        "vpn",
+        severity,
+        title,
+        "VPN state changes your egress identity. Knowing whether a trusted tunnel is up is basic \
+OPSEC hygiene — it is not proof of anonymity.",
+        observation.clone(),
+    )
+    .with_confidence(Confidence::High)
+    .with_evidence("mullvad status --json", observation)
+    .with_tool("mullvadctl")
+    .with_limitation("Tunnel state alone does not verify DNS, IPv6 or WebRTC behaviour.")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::mullvad_connected;
+    use super::*;
+    use serde_json::json;
+
+    fn run(v: Result<serde_json::Value, String>) -> (Finding, Vec<String>) {
+        let mut active = vec![];
+        let f = mullvad_finding(false, &mut active, || v);
+        (f, active)
+    }
 
     #[test]
-    fn official_connected_status() {
-        assert!(mullvad_connected(
-            "Connected to se-mma-wg-001 in Stockholm, Sweden\nRelay: se-mma-wg-001"
+    fn connected_with_verified_exit() {
+        let (f, active) = run(Ok(json!({"state":"connected","details":{"location":{
+            "hostname":"se-got-wg-001","mullvad_exit_ip":true,"ipv4":"198.51.100.9"}}})));
+        assert_eq!(f.severity, Severity::Informational);
+        assert_eq!(f.confidence, Confidence::High);
+        assert_eq!(active, vec!["mullvad:connected"]);
+        assert!(
+            !f.detail.contains("198.51.100.9"),
+            "public IP must not be copied"
+        );
+    }
+
+    #[test]
+    fn connected_without_mullvad_exit_is_an_issue() {
+        let (f, _) = run(Ok(
+            json!({"state":"connected","details":{"location":{"mullvad_exit_ip":false}}}),
         ));
-        assert!(mullvad_connected("\n  CONNECTED  \n"));
+        assert_eq!(f.severity, Severity::ConfigurationIssue);
     }
 
     #[test]
-    fn companion_connected_status() {
-        assert!(mullvad_connected(
-            "State: Connected\nRelay: se-mma-wg-001\n"
-        ));
-        assert!(mullvad_connected("  state: connected  \n"));
-    }
-
-    #[test]
-    fn disconnected_is_not_connected() {
-        for output in [
-            "Disconnected",
-            "State: Disconnected",
-            "Disconnected\nPreviously connected to a relay",
+    fn non_connected_states_never_count_as_active() {
+        for st in [
+            "disconnected",
+            "connecting",
+            "disconnecting",
+            "error",
+            "weird",
         ] {
-            assert!(!mullvad_connected(output), "{output}");
+            let (_, active) = run(Ok(json!({ "state": st })));
+            assert!(active.is_empty(), "{st}");
         }
     }
 
     #[test]
-    fn transitional_and_error_states_are_not_connected() {
-        for output in [
-            "Connecting",
-            "Disconnecting",
-            "State: Connecting",
-            "State: Error",
-            "Blocked: unable to connect",
-            "Error: not connected",
-        ] {
-            assert!(!mullvad_connected(output), "{output}");
-        }
+    fn failures_are_unavailable_not_pass() {
+        let (f, active) = run(Err("command failed (exit status: 1)".into()));
+        assert_eq!(f.status, FindingStatus::Unavailable);
+        assert_eq!(f.severity, Severity::AttentionRecommended);
+        assert!(active.is_empty());
+        let (f, _) = run(Ok(json!({"no_state": true})));
+        assert_eq!(f.status, FindingStatus::Unverified);
+        let (f, _) = run(Ok(json!("Connected")));
+        assert_ne!(f.status, FindingStatus::Observed);
     }
 
     #[test]
-    fn incidental_or_malformed_text_is_not_connected() {
-        for output in [
-            "not connected",
-            "Connectedness",
-            "State: Connectedness",
-            "State: Connected (previously)",
-            "Connected to ",
-            "Warning: connected before\nConnected to relay",
-            "[dry-run] would invoke: mullvadctl status",
-            "🌐 connected",
-            "",
-            "  \n",
-        ] {
-            assert!(!mullvad_connected(output), "{output}");
-        }
+    fn dry_run_does_not_query() {
+        let mut a = vec![];
+        let f = mullvad_finding(true, &mut a, || panic!("must not run"));
+        assert_eq!(f.status, FindingStatus::Unavailable);
     }
 }
