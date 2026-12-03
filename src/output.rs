@@ -1,6 +1,6 @@
 //! Text / JSON / Markdown / HTML report rendering.
 
-use crate::finding::{AuditReport, Severity};
+use crate::finding::{AuditReport, Confidence, FindingStatus, OperationState, RunState, Severity};
 use anyhow::Result;
 use std::io::{self, Write};
 
@@ -9,6 +9,51 @@ pub enum Format {
     Json,
     Markdown,
     Html,
+}
+
+fn status_label(f: &crate::finding::Finding) -> String {
+    let st = match f.status {
+        FindingStatus::Observed => "observed",
+        FindingStatus::Unavailable => "UNAVAILABLE (not checked — not a pass)",
+        FindingStatus::Unverified => "unverified",
+    };
+    let c = match f.confidence {
+        Confidence::High => "high",
+        Confidence::Medium => "medium",
+        Confidence::Low => "low",
+    };
+    format!("{st}, confidence {c}")
+}
+
+/// Checks that did not complete, as "name (state: reason)".
+fn incomplete(report: &AuditReport) -> Vec<String> {
+    report
+        .checks
+        .iter()
+        .filter(|c| c.state != RunState::Completed)
+        .map(|c| {
+            format!(
+                "{} ({}{})",
+                c.name,
+                serde_json::to_value(c.state)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+                c.error
+                    .as_ref()
+                    .map(|e| format!(": {e}"))
+                    .unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
+fn state_label(report: &AuditReport) -> &'static str {
+    match report.state {
+        OperationState::Succeeded => "complete",
+        OperationState::Partial => "PARTIAL — some checks failed or timed out",
+        OperationState::Cancelled => "CANCELLED — results are incomplete",
+    }
 }
 
 pub fn render(report: &AuditReport, fmt: Format) -> Result<()> {
@@ -44,6 +89,11 @@ fn render_text(report: &AuditReport) -> Result<()> {
     )?;
     writeln!(out)?;
 
+    writeln!(out, "audit state: {}", state_label(report))?;
+    for c in incomplete(report) {
+        writeln!(out, "  not completed: {c}")?;
+    }
+    writeln!(out)?;
     writeln!(out, "== Sibling tools ==")?;
     for t in &report.sibling_tools {
         let status = if t.available {
@@ -58,6 +108,7 @@ fn render_text(report: &AuditReport) -> Result<()> {
     for f in &report.findings {
         writeln!(out, "[{}] {}", f.severity.as_str(), f.title)?;
         writeln!(out, "  id: {}  check: {}", f.id, f.check)?;
+        writeln!(out, "  status: {}", status_label(f))?;
         writeln!(out, "  why: {}", f.why_it_matters)?;
         if !f.detail.is_empty() {
             for line in f.detail.lines() {
@@ -101,6 +152,11 @@ fn render_markdown(report: &AuditReport) -> Result<()> {
         "> No numeric privacy score is assigned. Read each finding and its limitations."
     )?;
     writeln!(out)?;
+    writeln!(out, "- **Audit state:** {}", state_label(report))?;
+    for c in incomplete(report) {
+        writeln!(out, "  - not completed: {c}")?;
+    }
+    writeln!(out)?;
     writeln!(out, "## Sibling tools")?;
     writeln!(out)?;
     for t in &report.sibling_tools {
@@ -123,6 +179,7 @@ fn render_markdown(report: &AuditReport) -> Result<()> {
         writeln!(out)?;
         writeln!(out, "- **id:** `{}`", f.id)?;
         writeln!(out, "- **check:** `{}`", f.check)?;
+        writeln!(out, "- **status:** {}", status_label(f))?;
         writeln!(out, "- **why it matters:** {}", f.why_it_matters)?;
         if !f.detail.is_empty() {
             writeln!(out, "- **detail:**")?;
@@ -198,6 +255,15 @@ pre{{white-space:pre-wrap;background:#f6f6f6;padding:.75rem;border-radius:4px}}
         "<p class=\"note\">Counts: {info} informational, {attn} attention recommended, \
 {cfg} configuration issue. <strong>No 0–100 privacy score</strong> is computed.</p>"
     )?;
+    writeln!(
+        out,
+        "<p><strong>Audit state:</strong> {}</p><ul>",
+        esc(state_label(report))
+    )?;
+    for c in incomplete(report) {
+        writeln!(out, "<li>not completed: {}</li>", esc(&c))?;
+    }
+    writeln!(out, "</ul>")?;
     writeln!(out, "<h2>Sibling tools</h2><ul>")?;
     for t in &report.sibling_tools {
         writeln!(
@@ -222,9 +288,10 @@ pre{{white-space:pre-wrap;background:#f6f6f6;padding:.75rem;border-radius:4px}}
         )?;
         writeln!(
             out,
-            "<p><small>id=<code>{}</code> check=<code>{}</code></small></p>",
+            "<p><small>id=<code>{}</code> check=<code>{}</code> status={}</small></p>",
             esc(&f.id),
-            esc(&f.check)
+            esc(&f.check),
+            esc(&status_label(f))
         )?;
         writeln!(
             out,

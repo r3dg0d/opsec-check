@@ -32,25 +32,6 @@ pub fn detect_siblings() -> Vec<ToolPresence> {
         .collect()
 }
 
-/// Legacy text sample; preserve nonzero audit output, but discard runner failures.
-pub fn run_sibling(name: &str, args: &[&str], dry_run: bool) -> Option<String> {
-    if dry_run {
-        return Some(format!("[dry-run] would invoke: {name} {}", args.join(" ")));
-    }
-    let bin = which::which(name).ok()?;
-    let out = crate::process::output(&bin, args).ok()?;
-    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-    if text.trim().is_empty() {
-        text = String::from_utf8_lossy(&out.stderr).to_string();
-    }
-    let trimmed: String = text.chars().take(4000).collect();
-    if trimmed.trim().is_empty() {
-        None
-    } else {
-        Some(trimmed)
-    }
-}
-
 /// Structured reports must complete successfully and contain whole JSON.
 /// Unlike legacy text sampling, diagnostics and truncated data are not evidence.
 pub(crate) fn run_sibling_json(name: &str, args: &[&str]) -> Result<serde_json::Value, String> {
@@ -79,11 +60,5 @@ mod tests {
         assert!(SIBLINGS.contains(&"dnscheck"));
         assert!(SIBLINGS.contains(&"macrandom"));
         assert_eq!(SIBLINGS.len(), 7);
-    }
-
-    #[test]
-    fn dry_run_does_not_execute() {
-        let msg = run_sibling("definitely-not-a-real-tool-xyz", &["--help"], true);
-        assert!(msg.unwrap().contains("dry-run"));
     }
 }
