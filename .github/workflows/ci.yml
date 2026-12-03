@@ -31,3 +31,12 @@ jobs:
           ./target/release/opsec-check --version
           ./target/release/opsec-check tools
           ./target/release/opsec-check --json --dry-run audit | head -c 200
+
+  nix:
+    name: Nix build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - run: nix build -L
