@@ -48,7 +48,7 @@ fn imported(value: &Value) -> &Value {
 
 #[test]
 fn warning_report_survives_real_cli_boundary() {
-    let body = format!("[ \"$1\" = report ] && [ \"$2\" = --json ] && [ \"$#\" = 2 ] || exit 2\nprintf '%s\\n' '{}'", report("warning"));
+    let body = format!("[ \"$1\" = --json ] && [ \"$2\" = report ] && [ \"$#\" = 2 ] || exit 2\nprintf '%s\\n' '{}'", report("warning"));
     let (output, value, _) = audit(&body, &[]);
     assert_eq!(imported(&value)["severity"], "attention_recommended");
     assert!(matches!(output.status.code(), Some(2 | 3)));
@@ -112,4 +112,37 @@ fn dry_run_never_executes_fake_sibling() {
             .any(|f| f["id"] == "dns.sibling"
                 && f["detail"] == "Would invoke: dnscheck report --json")
     );
+}
+
+fn v1_report() -> Value {
+    json!({"schema":"privsec.report/v1","tool":"dnscheck","version":"0.2.0","state":"succeeded",
+        "operation":{"id":"x","kind":"report","started_at":"2026-01-01T00:00:00Z","finished_at":"2026-01-01T00:00:00Z"},
+        "findings":[{"id":"dns.vpn.non_vpn_default_route","title":"Fixture: LAN link is a DNS default route",
+            "severity":"configuration_issue","status":"observed","confidence":"high",
+            "evidence":[{"source":"resolvectl","observation":"fixture"}]}],
+        "limitations":[]})
+}
+
+#[test]
+fn v1_report_with_attention_exit_is_imported() {
+    // dnscheck >= 0.2 exits 3 when a finding needs attention.
+    let body = format!("printf '%s\\n' '{}'\nexit 3", v1_report());
+    let (output, value, _) = audit(&body, &[]);
+    let f = value["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == "dnscheck.dns.vpn.non_vpn_default_route")
+        .expect("v1 finding imported");
+    assert_eq!(f["severity"], "configuration_issue");
+    assert_eq!(f["evidence"][0]["source"], "dnscheck: resolvectl");
+    assert_eq!(output.status.code(), Some(3));
+}
+
+#[test]
+fn attention_exit_without_v1_is_still_a_failure() {
+    let body = format!("printf '%s\\n' '{}'\nexit 3", report("warning"));
+    let (_, value, _) = audit(&body, &[]);
+    let findings = value["findings"].as_array().unwrap();
+    assert!(findings.iter().any(|f| f["id"] == "dns.sibling_failed"));
 }
