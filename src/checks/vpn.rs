@@ -6,7 +6,25 @@ pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut active = Vec::new();
 
-    if tools::command_exists("mullvad") {
+    // Prefer mullvadctl's privsec.report/v1 (daemon state + Mullvad security
+    // settings); fall back to the official CLI's JSON status.
+    let mut via_mullvadctl = false;
+    if !ctx.dry_run && tools::command_exists("mullvadctl") {
+        if let Ok(v) = tools::run_sibling_json("mullvadctl", &["--json", "status"]) {
+            if crate::checks::v1::is_v1(&v) {
+                if let Ok(f) = crate::checks::v1::import(&v, "mullvadctl", "vpn") {
+                    if v.pointer("/details/tunnel/state").and_then(|s| s.as_str())
+                        == Some("connected")
+                    {
+                        active.push("mullvadctl:connected".into());
+                    }
+                    findings.extend(f);
+                    via_mullvadctl = true;
+                }
+            }
+        }
+    }
+    if !via_mullvadctl && tools::command_exists("mullvad") {
         findings.push(mullvad_finding(ctx.dry_run, &mut active, || {
             tools::run_sibling_json("mullvad", &["status", "--json"])
         }));
