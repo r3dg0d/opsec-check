@@ -7,9 +7,23 @@ pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     if tools::command_exists("browserprivacy") {
-        findings.extend(browserprivacy_findings(ctx.dry_run, || {
-            tools::run_sibling_json("browserprivacy", &["--json", "audit"])
-        }));
+        if ctx.dry_run {
+            findings.extend(browserprivacy_findings(true, || unreachable!()));
+        } else {
+            // browserprivacy >= 0.2 emits privsec.report/v1 from `report`;
+            // older versions fall back to the per-profile `audit` array.
+            findings.extend(crate::checks::v1::findings(
+                "browserprivacy",
+                "browser_privacy",
+                || tools::run_sibling_json("browserprivacy", &["--json", "report"]),
+                // Older browserprivacy (no v1 `report`): use the `audit` array.
+                |_| {
+                    browserprivacy_findings(false, || {
+                        tools::run_sibling_json("browserprivacy", &["--json", "audit"])
+                    })
+                },
+            ));
+        }
     }
 
     let home = std::env::var_os("HOME").map(PathBuf::from);

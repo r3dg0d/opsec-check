@@ -9,9 +9,16 @@ pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     if tools::command_exists("netidentity") {
         // --offline: an audit must never make netidentity contact public-IP
         // echo services on the user's behalf.
-        findings.push(netidentity_finding(ctx.dry_run, || {
-            tools::run_sibling_json("netidentity", &["--json", "--offline", "report"])
-        }));
+        if ctx.dry_run {
+            findings.push(netidentity_finding(true, || unreachable!()));
+        } else {
+            findings.extend(crate::checks::v1::findings(
+                "netidentity",
+                "network_identity",
+                || tools::run_sibling_json("netidentity", &["--json", "--offline", "report"]),
+                |r| vec![netidentity_finding(false, || r)],
+            ));
+        }
     } else {
         findings.push(
             Finding::new(

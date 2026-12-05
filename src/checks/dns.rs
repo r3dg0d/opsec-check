@@ -6,9 +6,17 @@ pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     if tools::command_exists("dnscheck") {
-        findings.extend(sibling_findings(ctx.dry_run, || {
-            tools::run_sibling_json("dnscheck", &["report", "--json"])
-        }));
+        if ctx.dry_run {
+            findings.extend(sibling_findings(true, || unreachable!()));
+        } else {
+            // dnscheck >= 0.2: privsec.report/v1; 0.1.x: legacy importer.
+            findings.extend(crate::checks::v1::findings(
+                "dnscheck",
+                "dns",
+                || tools::run_sibling_json("dnscheck", &["--json", "report"]),
+                |r| sibling_findings(false, || r),
+            ));
+        }
     }
 
     let resolv = crate::checks::read_trimmed("/etc/resolv.conf").unwrap_or_default();

@@ -66,11 +66,21 @@ Every sibling is read through structured JSON only — no text sampling:
 
 | Source | Command | Imported |
 |---|---|---|
-| Mullvad (official CLI) | `mullvad status --json` | tunnel state, relay name, the daemon's own Mullvad-exit verdict, whether traffic is currently blocked. Public IPs are not copied. |
-| dnscheck | `dnscheck report --json` | findings with severity, confidence and evidence (version-aware, see below) |
-| browserprivacy | `browserprivacy --json audit` | per-profile setting states and suggestions (`schema_version` 2 only; site names are never requested) |
-| netidentity | `netidentity --json --offline report` | counts of interfaces, listeners and VPN hints. **Always `--offline`**: the audit never makes netidentity contact public-IP services. |
-| macrandom | `macrandom --json status` | network backend and number of saved original MACs (no addresses) |
+| mullvadctl ≥ 0.2 | `mullvadctl --json status` (`privsec.report/v1`) | all findings (tunnel state, daemon exit verdict, lockdown, …); falls back to the official `mullvad status --json` when mullvadctl is missing or older |
+| dnscheck | `dnscheck --json report` | ≥ 0.2: `privsec.report/v1` findings; 0.1.x: legacy importer (version-aware) |
+| browserprivacy | `browserprivacy --json report` | ≥ 0.2: `privsec.report/v1`; older: per-profile `audit` array (`schema_version` 2) |
+| netidentity | `netidentity --json --offline report` | ≥ 0.2: `privsec.report/v1`; older: interface/listener/VPN-hint counts. **Always `--offline`**. |
+| macrandom | `macrandom --json status` | ≥ 0.2: `privsec.report/v1`; older: backend and saved-original count |
+
+`privsec.report/v1` findings are imported as-is with namespaced ids
+(`<tool>.<id>`), keeping severity, status, confidence, evidence (prefixed
+with the tool name), limitation and hints. A sibling finding that is
+`unavailable`/`unverified` is raised to at least "attention recommended",
+and a sibling report whose own `state` is not `succeeded` adds an
+unavailable finding. Exit code 3 from a sibling ("needs attention") is
+accepted only together with a complete v1 document. Any deviation from the
+envelope rejects the whole report (an `unverified` finding) — sibling output
+is never partially trusted.
 
 A sibling whose output has an unknown schema version or an unexpected shape
 produces an `unverified` finding, and a sibling that fails produces an

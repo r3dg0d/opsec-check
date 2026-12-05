@@ -6,9 +6,16 @@ pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     if tools::command_exists("macrandom") {
-        findings.push(macrandom_finding(ctx.dry_run, || {
-            tools::run_sibling_json("macrandom", &["--json", "status"])
-        }));
+        if ctx.dry_run {
+            findings.push(macrandom_finding(true, || unreachable!()));
+        } else {
+            findings.extend(crate::checks::v1::findings(
+                "macrandom",
+                "mac",
+                || tools::run_sibling_json("macrandom", &["--json", "status"]),
+                |r| vec![macrandom_finding(false, || r)],
+            ));
+        }
     }
 
     let mut rows = Vec::new();

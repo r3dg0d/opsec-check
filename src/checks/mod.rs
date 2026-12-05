@@ -15,6 +15,7 @@ mod metadata;
 mod network;
 mod nixos;
 mod removable;
+pub(crate) mod v1;
 mod vpn;
 mod wifi;
 
