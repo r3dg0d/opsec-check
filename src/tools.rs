@@ -41,10 +41,21 @@ pub(crate) fn run_sibling_json(name: &str, args: &[&str]) -> Result<serde_json::
 }
 
 fn decode_json_output(output: &std::process::Output) -> Result<serde_json::Value, String> {
-    if !output.status.success() {
-        return Err(format!("command failed ({})", output.status));
+    let parsed: Result<serde_json::Value, String> = serde_json::from_slice(&output.stdout)
+        .map_err(|_| "command did not return valid JSON".into());
+    if output.status.success() {
+        return parsed;
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| "command did not return valid JSON".into())
+    // Suite convention: exit 3 means "finished, something needs attention".
+    // Accept it only together with a complete privsec.report/v1 document.
+    if output.status.code() == Some(3) {
+        if let Ok(v) = &parsed {
+            if v.get("schema").and_then(|s| s.as_str()) == Some(crate::finding::REPORT_SCHEMA) {
+                return parsed;
+            }
+        }
+    }
+    Err(format!("command failed ({})", output.status))
 }
 
 pub fn command_exists(name: &str) -> bool {

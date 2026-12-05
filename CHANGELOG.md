@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-04
+
+- Import `privsec.report/v1` from mullvadctl, dnscheck, browserprivacy, netidentity and macrandom (≥ 0.2) through one generic importer: namespaced ids, severity/status/confidence/evidence/hints preserved, any envelope deviation rejects the whole report. Older sibling versions still use their legacy importers; failure finding ids are unchanged.
+- Accept sibling exit code 3 ("needs attention") when it comes with a complete v1 document; dnscheck 0.2 would otherwise have been reported as failed.
+- VPN state comes from `mullvadctl --json status` when available (adds lockdown/auto-connect findings), else from `mullvad status --json`.
+
 - Fix: opsec-check ran `netidentity report`, which by default fetched the public IP from external echo services; netidentity is now always invoked with `--offline`.
 - Replace raw-text sampling of mullvadctl, browserprivacy, netidentity and macrandom with structured JSON imports (`mullvad status --json`, browserprivacy schema 2, `netidentity --json --offline report`, `macrandom --json status`), each shape- and version-checked. Failed or unknown output becomes an `unavailable` / `unverified` attention finding, never a pass. Public IPs, MACs and site names are not copied.
 - Run checks concurrently under one global deadline (`--deadline`, `audit_deadline_secs`, default 60 s) with panic isolation; completed results are always kept and each check's run state (`completed`/`failed`/`timed_out`/`skipped`/`cancelled`) is recorded.
