@@ -8,4 +8,5 @@ pub mod exit_codes;
 pub mod finding;
 pub mod output;
 pub mod process;
+pub mod state;
 pub mod tools;

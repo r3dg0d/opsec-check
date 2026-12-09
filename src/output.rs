@@ -105,9 +105,33 @@ fn render_text(report: &AuditReport) -> Result<()> {
     }
     writeln!(out)?;
 
+    if let Some(c) = &report.comparison {
+        drop(out);
+        print_comparison(c)?;
+        out = io::stdout().lock();
+        writeln!(out)?;
+    }
+
     for f in &report.findings {
         writeln!(out, "[{}] {}", f.severity.as_str(), f.title)?;
         writeln!(out, "  id: {}  check: {}", f.id, f.check)?;
+        if let Some(a) = &f.acknowledgement {
+            match &a.inactive_reason {
+                None => writeln!(
+                    out,
+                    "  acknowledged{}",
+                    a.note
+                        .as_deref()
+                        .map(|n| format!(": {n}"))
+                        .unwrap_or_default()
+                )?,
+                Some(r) => writeln!(
+                    out,
+                    "  acknowledgement not applied ({})",
+                    r.replace('_', " ")
+                )?,
+            }
+        }
         writeln!(out, "  status: {}", status_label(f))?;
         writeln!(out, "  why: {}", f.why_it_matters)?;
         if !f.detail.is_empty() {
@@ -318,5 +342,42 @@ pre{{white-space:pre-wrap;background:#f6f6f6;padding:.75rem;border-radius:4px}}
         writeln!(out, "<li>{}</li>", esc(lim))?;
     }
     writeln!(out, "</ul></body></html>")?;
+    Ok(())
+}
+
+/// Human summary of a comparison (used by `audit` and `history diff`).
+pub fn print_comparison(c: &crate::state::Comparison) -> Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "== Compared with {} {} ==", c.against, c.reference_id)?;
+    writeln!(
+        out,
+        "  {} new · {} gone · {} changed · {} unchanged",
+        c.new.len(),
+        c.resolved.len(),
+        c.changed.len(),
+        c.unchanged
+    )?;
+    for id in &c.new {
+        writeln!(out, "  + {id}")?;
+    }
+    for id in &c.resolved {
+        writeln!(out, "  - {id}")?;
+    }
+    for ch in &c.changed {
+        writeln!(
+            out,
+            "  ~ {}: {} → {}",
+            ch.id,
+            ch.from_severity.as_str(),
+            ch.to_severity.as_str()
+        )?;
+    }
+    if !c.checks_not_completed.is_empty() {
+        writeln!(
+            out,
+            "  note: {} did not complete this time; their gone findings may only be missing evidence",
+            c.checks_not_completed.join(", ")
+        )?;
+    }
     Ok(())
 }

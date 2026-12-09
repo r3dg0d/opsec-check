@@ -57,7 +57,26 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Run the full audit (default when no subcommand is given)
-    Audit,
+    Audit {
+        /// Save this report to local history (~/.local/share/opsec-check, 0600)
+        #[arg(long)]
+        save: bool,
+    },
+    /// Saved audit reports (only those run with `audit --save`)
+    History {
+        #[command(subcommand)]
+        cmd: HistoryCmd,
+    },
+    /// The saved report new audits are compared against
+    Baseline {
+        #[command(subcommand)]
+        cmd: BaselineCmd,
+    },
+    /// Accept an observed finding for now (it stops affecting the exit code)
+    Ack {
+        #[command(subcommand)]
+        cmd: AckCmd,
+    },
     /// List detected sibling tools and built-in check inventory
     Tools,
     /// Generate shell completions
@@ -65,6 +84,45 @@ pub enum Commands {
         #[arg(value_enum)]
         shell: Shell,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HistoryCmd {
+    /// List saved reports, newest first
+    List,
+    /// Print one saved report (ID or `latest`)
+    Show { id: String },
+    /// Compare two saved reports (B defaults to `latest`)
+    Diff { a: String, b: Option<String> },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BaselineCmd {
+    /// Use a saved report as the baseline (default: `latest`)
+    Set { id: Option<String> },
+    /// Show the baseline report id
+    Show,
+    /// Remove the baseline (later audits compare with the previous report)
+    Clear,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AckCmd {
+    /// Acknowledge a finding from the newest saved report (observed findings only)
+    Add {
+        /// Finding id (see `history show latest`)
+        id: String,
+        /// Why this is accepted
+        #[arg(long)]
+        note: Option<String>,
+        /// Expire after this many days
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=3650))]
+        days: Option<u32>,
+    },
+    /// Remove an acknowledgement
+    Remove { id: String },
+    /// List acknowledgements
+    List,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

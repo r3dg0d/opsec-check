@@ -75,5 +75,6 @@ pub fn run(
             "Cloud metadata, corporate MDM, and browser WebRTC leaks need separate tooling.".into(),
             "Metadata sampling is shallow by design to avoid scanning huge home trees.".into(),
         ],
+        comparison: None,
     }
 }
