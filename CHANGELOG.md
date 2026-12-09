@@ -1,20 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-09
 
 - Hostname check: replace a hard-coded name with a general heuristic — the
   hostname contains the current user's login or full-name words (read locally
   from the passwd database, never stored), a device-owner pattern
   (`sams-laptop`, `Sam's MacBook`), spaces, or mixed case with dashes. Tests added.
-
-## 0.3.0 — 2026-12-08
-
 - Add opt-in local history: `audit --save` stores the report under `~/.local/share/opsec-check/history/` (directory 0700, files 0600, atomic writes, symlinked directories refused; keeps `history_keep`, default 50; the baseline is never pruned). `history list | show ID | diff A [B]`.
 - Add a baseline (`baseline set [ID] | show | clear`). Every audit now carries a `comparison` with the baseline, or with the newest saved report: new, gone and changed finding ids, and the checks that did not complete this time (their "gone" findings may only be missing evidence).
 - Add acknowledgements (`ack add ID [--note] [--days N] | remove | list`). Only findings observed in the newest saved report can be acknowledged; unavailable or unverified evidence never can. An acknowledgement stops applying when it expires, when the severity rises, or when the evidence is no longer observed, and the finding says why. The exit code reflects unacknowledged findings; JSON still lists every finding with its `acknowledgement`.
 - Update serde_json to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and serde to 1.0.230.
 
-## 0.2.0 — 2026-12-04
+## 0.2.0 — 2026-12-04 (not published separately; included in 0.3.0)
 
 - Import `privsec.report/v1` from mullvadctl, dnscheck, browserprivacy, netidentity and macrandom (≥ 0.2) through one generic importer: namespaced ids, severity/status/confidence/evidence/hints preserved, any envelope deviation rejects the whole report. Older sibling versions still use their legacy importers; failure finding ids are unchanged.
 - Accept sibling exit code 3 ("needs attention") when it comes with a complete v1 document; dnscheck 0.2 would otherwise have been reported as failed.
