@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Hostname check: replace a hard-coded name with a general heuristic — the
+  hostname contains the current user's login or full-name words (read locally
+  from the passwd database, never stored), a device-owner pattern
+  (`sams-laptop`, `Sam's MacBook`), spaces, or mixed case with dashes. Tests added.
+
 ## 0.3.0 — 2026-12-08
 
 - Add opt-in local history: `audit --save` stores the report under `~/.local/share/opsec-check/history/` (directory 0700, files 0600, atomic writes, symlinked directories refused; keeps `history_keep`, default 50; the baseline is never pruned). `history list | show ID | diff A [B]`.
