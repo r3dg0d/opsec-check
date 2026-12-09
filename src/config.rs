@@ -25,6 +25,9 @@ pub struct Config {
     /// Global audit deadline in seconds (default 60, 5–600).
     #[serde(default)]
     pub audit_deadline_secs: Option<u64>,
+    /// Saved reports to keep with `audit --save` (default 50; the baseline is never pruned).
+    #[serde(default)]
+    pub history_keep: Option<usize>,
 }
 
 impl Config {

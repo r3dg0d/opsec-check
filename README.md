@@ -33,6 +33,27 @@ opsec-check tools
 opsec-check completions bash
 ```
 
+### History, baseline and acknowledgements (opt-in, local only)
+
+```bash
+opsec-check audit --save                 # also store this report (0600) in ~/.local/share/opsec-check/history
+opsec-check history list                 # saved reports, newest first
+opsec-check history diff 20261201T…      # what changed since that report
+opsec-check baseline set                 # compare future audits with the newest saved report
+opsec-check ack add dns.links_default_route --note "LAN resolver by design" --days 90
+opsec-check ack list | ack remove ID
+```
+
+Every audit includes a `comparison` with the baseline (or the previous saved
+report): new, gone and changed findings. A gone finding is not proof of a
+fix — if its check did not complete, the comparison says so.
+
+Acknowledgements only cover findings whose evidence was observed. They stop
+applying when they expire, when the severity rises, or when the evidence is
+no longer observed; the finding then shows why. Acknowledged findings no
+longer raise the exit code, but stay in every report. Nothing is stored
+unless you run `--save`, `baseline set` or `ack add`.
+
 Global flags: `--help` `--version` `--json` `--markdown` `--html` `--verbose` `--quiet` `--config` `--dry-run`.
 
 Exit codes: `0` success / only informational · `2` attention recommended · `3` configuration issue · `130` interrupted.

@@ -90,6 +90,9 @@ pub struct Finding {
     pub confidence: Confidence,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
+    /// Set when the user acknowledged this finding (see `opsec-check ack`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledgement: Option<crate::state::AckStatus>,
 }
 
 impl Finding {
@@ -114,6 +117,7 @@ impl Finding {
             status: FindingStatus::Observed,
             confidence: Confidence::Medium,
             evidence: Vec::new(),
+            acknowledgement: None,
         }
     }
 
@@ -247,6 +251,9 @@ pub struct AuditReport {
     pub findings: Vec<Finding>,
     pub sibling_tools: Vec<ToolPresence>,
     pub limitations: Vec<String>,
+    /// Differences from the baseline (or the previous saved report).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<crate::state::Comparison>,
 }
 
 impl AuditReport {
@@ -310,6 +317,7 @@ mod tests {
             ],
             sibling_tools: vec![],
             limitations: vec![],
+            comparison: None,
         };
         assert_eq!(r.worst_severity(), Some(Severity::ConfigurationIssue));
         r.findings.pop();
