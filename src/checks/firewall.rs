@@ -65,6 +65,31 @@ tiny rulesets often mean you rely entirely on NAT or the VPN kill-switch.",
         }
     }
 
+    // NixOS and nftables setups load their rules from a unit; reading the rules
+    // themselves needs root, whether the unit is active does not.
+    for unit in ["firewall.service", "nftables.service"] {
+        if tools::command_exists("systemctl")
+            && crate::checks::cmd_out("systemctl", &["--no-ask-password", "is-active", unit])
+                .is_some_and(|o| o.trim() == "active")
+        {
+            findings.push(
+                Finding::new(
+                    "firewall.unit",
+                    "firewall",
+                    Severity::Informational,
+                    format!("{unit} is active"),
+                    "The unit that loads the host firewall rules has run successfully.",
+                    format!("systemctl is-active {unit}: active"),
+                )
+                .with_limitation(
+                    "The rules were not read (needs root), so which ports are open is unknown.",
+                ),
+            );
+            backends.push(unit.into());
+            break;
+        }
+    }
+
     if findings.is_empty() {
         findings.push(
             Finding::new(

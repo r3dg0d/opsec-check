@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 — 2026-12-22
+
+- MAC check: tunnel interfaces such as `wg0-mullvad` have no MAC address and are no longer reported as using a "vendor MAC".
+- Firewall check: an active `firewall.service` (NixOS) or `nftables.service` is recognised without root, instead of reporting that no firewall status was obtained. The finding says the rules themselves were not read.
+
 ## 0.3.0 — 2026-12-09
 
 - Hostname check: replace a hard-coded name with a general heuristic — the
