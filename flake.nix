@@ -12,7 +12,7 @@
         pkgs = import nixpkgs { inherit system; };
         opsec-check = pkgs.rustPlatform.buildRustPackage {
           pname = "opsec-check";
-          version = "0.3.0";
+          version = "0.3.1";
           src = ./.;
           cargoLock = { lockFile = ./Cargo.lock; };
           meta = with pkgs.lib; {

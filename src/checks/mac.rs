@@ -27,6 +27,10 @@ pub fn check(ctx: &CheckCtx) -> Vec<Finding> {
             }
             let addr = crate::checks::read_trimmed(&e.path().join("address").to_string_lossy())
                 .unwrap_or_else(|| "?".into());
+            if !has_hardware_address(&addr) {
+                rows.push(format!("{name}: no hardware address"));
+                continue;
+            }
             // Locally administered bit: second hex nibble's 2s bit
             let laa = is_locally_administered(&addr);
             rows.push(format!(
@@ -71,6 +75,15 @@ across time. Randomize when moving between untrusted networks.",
     findings
 }
 
+/// Tunnels (WireGuard, tun) have no link-layer address: sysfs gives an empty
+/// one, or an IPv4/IPv6 tunnel endpoint of another length.
+fn has_hardware_address(addr: &str) -> bool {
+    addr.split(':').count() == 6
+        && addr
+            .split(':')
+            .all(|p| p.len() == 2 && u8::from_str_radix(p, 16).is_ok())
+}
+
 fn is_locally_administered(mac: &str) -> bool {
     let parts: Vec<&str> = mac.split(':').collect();
     if parts.is_empty() {
@@ -90,6 +103,14 @@ mod tests {
     fn laa_bit_detection() {
         assert!(is_locally_administered("02:11:22:33:44:55"));
         assert!(!is_locally_administered("00:11:22:33:44:55"));
+    }
+
+    #[test]
+    fn tunnels_have_no_hardware_address() {
+        assert!(has_hardware_address("00:11:22:33:44:55"));
+        for a in ["?", "", "0a:8d:f0:01", "00:11:22:33:44:zz"] {
+            assert!(!has_hardware_address(a), "{a}");
+        }
     }
 }
 
